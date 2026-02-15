@@ -11,9 +11,9 @@ import bcrypt from 'bcryptjs'
  * Zod Schemas for Validation
  */
 const ChandaAmSchema = z.object({
-    chandaNumber: z.string().optional(),
+    chandaNumber: z.string().optional().transform(v => v?.trim()),
     name: z.string().min(1, 'Name is required'),
-    receiptNo: z.string().optional(),
+    receiptNo: z.string().min(1, 'Receipt number is required').transform(v => v.trim()),
     date: z.coerce.date().optional(),
     monthPaidFor: z.string().optional().transform(val => {
         // Support both old format (January) and new format (JAN2024, FEB2024)
@@ -51,7 +51,7 @@ const TajnidSchema = z.object({
     title: z.string().optional(),
     majlis: z.string().optional(),
     refName: z.string().optional(),
-    chandaNo: z.string().optional(),
+    chandaNo: z.string().optional().transform(v => v?.trim()),
     wasiyyatNo: z.string().optional(),
     presence: z.string().optional(),
     family: z.string().optional(),
@@ -327,25 +327,41 @@ export async function createChandaAmRecord(formData: FormData) {
     try {
         const db = await getDb()
 
-        // Validate that a Tajnid record exists for this member
-        if (result.data.chandaNumber) {
-            const tajnidExists = await db.collection('TajnidRecord').findOne({
-                chandaNo: result.data.chandaNumber,
-                organizationId: new ObjectId(session.user.organizationId)
-            })
+        // Check if receipt number already exists in this organization
+        const existingReceipt = await db.collection('ChandaAm').findOne({
+            receiptNo: result.data.receiptNo,
+            organizationId: new ObjectId(session.user.organizationId)
+        })
 
-            if (!tajnidExists) {
-                return {
-                    success: false,
-                    message: `No Tajnid record found for Chanda Number: ${result.data.chandaNumber}. Please create a Tajnid record first.`
-                }
+        if (existingReceipt) {
+            return {
+                success: false,
+                message: `Receipt number "${result.data.receiptNo}" already exists in this organization.`
             }
-        } else {
+        }
+
+        // Ensure Chanda Number is provided
+        if (!result.data.chandaNumber) {
             return {
                 success: false,
                 message: 'Chanda Number is required. Please link this contribution to an existing member.'
             }
         }
+
+        // Tajnid record validation removed per user request
+        /*
+        const tajnidExists = await db.collection('TajnidRecord').findOne({
+            chandaNo: result.data.chandaNumber,
+            organizationId: new ObjectId(session.user.organizationId)
+        })
+
+        if (!tajnidExists) {
+            return {
+                success: false,
+                message: `No Tajnid record found for Chanda Number: ${result.data.chandaNumber}. Please create a Tajnid record first.`
+            }
+        }
+        */
 
         await db.collection('ChandaAm').insertOne({
             ...result.data,
@@ -377,6 +393,21 @@ export async function updateChandaAmRecord(id: string, formData: FormData) {
 
     try {
         const db = await getDb()
+
+        // Check for duplicate receipt number (excluding current record)
+        const duplicateReceipt = await db.collection('ChandaAm').findOne({
+            _id: { $ne: new ObjectId(id) },
+            receiptNo: result.data.receiptNo,
+            organizationId: new ObjectId(session.user.organizationId)
+        })
+
+        if (duplicateReceipt) {
+            return {
+                success: false,
+                message: `Receipt number "${result.data.receiptNo}" is already in use by another record.`
+            }
+        }
+
         const match: any = { _id: new ObjectId(id) }
         if (session.user.role === 'STANDARD_ADMIN') {
             match.organizationId = new ObjectId(session.user.organizationId)
@@ -559,7 +590,7 @@ export async function createMultipleRecords(data: any[], type: 'chanda' | 'tajni
         const collection = type === 'chanda' ? 'ChandaAm' : 'TajnidRecord'
         const schema = type === 'chanda' ? ChandaAmSchema : TajnidSchema
 
-        // For ChandaAm records, validate that Tajnid records exist
+        // For ChandaAm records, validate that receipt numbers are unique (Tajnid existence check removed per user request)
         if (type === 'chanda') {
             const chandaNumbers = data
                 .map(item => item.chandaNumber)
@@ -572,6 +603,29 @@ export async function createMultipleRecords(data: any[], type: 'chanda' | 'tajni
                 }
             }
 
+            const receiptNumbers = data.map(item => item.receiptNo).filter(num => num && num.trim() !== '')
+            if (receiptNumbers.length > 0) {
+                // Check if any duplicate receipt numbers in the import data
+                const uniqueReceipts = new Set(receiptNumbers)
+                if (uniqueReceipts.size !== receiptNumbers.length) {
+                    return { success: false, message: 'Duplicate receipt numbers found in the uploaded data' }
+                }
+
+                // Check if any receipt numbers already exist in database
+                const existingDbReceipts = await db.collection('ChandaAm').find({
+                    receiptNo: { $in: receiptNumbers },
+                    organizationId: new ObjectId(session.user.organizationId)
+                }).project({ receiptNo: 1 }).toArray()
+
+                if (existingDbReceipts.length > 0) {
+                    return {
+                        success: false,
+                        message: `receipt no already exist: ${existingDbReceipts[0].receiptNo}`
+                    }
+                }
+            }
+
+            /*
             // Check which Tajnid records exist
             const existingTajnidRecords = await db.collection('TajnidRecord').find({
                 chandaNo: { $in: chandaNumbers },
@@ -587,6 +641,7 @@ export async function createMultipleRecords(data: any[], type: 'chanda' | 'tajni
                     message: `Cannot create Chanda records. The following Chanda Numbers do not have Tajnid records: ${missingChandaNumbers.slice(0, 5).join(', ')}${missingChandaNumbers.length > 5 ? ` and ${missingChandaNumbers.length - 5} more` : ''}. Please create Tajnid records first.`
                 }
             }
+            */
         }
 
         const validatedRecords = data.map(item => {

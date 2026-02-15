@@ -24,6 +24,7 @@ import {
 import { useRouter } from 'next/navigation'
 import * as XLSX from 'xlsx'
 import { motion, AnimatePresence } from 'framer-motion'
+import toast from 'react-hot-toast'
 import { createChandaAmRecord, createTajnidRecord, deleteRecords, createMultipleRecords, updateChandaAmRecord, updateTajnidRecord, getAllRecordsForExport, getTajnidRecords } from '../actions/records'
 
 const MAJLIS_OPTIONS = ['ATFAL', 'KHUDDAM', 'ANSARULLAH', 'LAJNAH', 'NASRAT']
@@ -1138,6 +1139,10 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
     const [multiShowResults, setMultiShowResults] = useState(false)
     const [multiSearchMajlis, setMultiSearchMajlis] = useState('')
 
+    // New: Dropdown states
+    const [showMonthDropdown, setShowMonthDropdown] = useState(false)
+    const [showMajlisDropdown, setShowMajlisDropdown] = useState(false)
+
     // New: Multi-month selection state
     const [selectedYear, setSelectedYear] = useState<number>(() => {
         // Try to extract year from existing monthPaidFor, otherwise use current year
@@ -1155,6 +1160,21 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
         }
         return []
     })
+
+    const [selectedMajlis, setSelectedMajlis] = useState(initialData?.majlis || '')
+
+    // Close dropdowns on outside click
+    useEffect(() => {
+        const handleClickOutside = (event: MouseEvent) => {
+            const target = event.target as HTMLElement
+            if (!target.closest('.relative')) {
+                setShowMonthDropdown(false)
+                setShowMajlisDropdown(false)
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside)
+        return () => document.removeEventListener('mousedown', handleClickOutside)
+    }, [])
 
     const handleMemberSearch = async (term: string, majl: string = searchMajlis) => {
         setMemberSearch(term)
@@ -1349,12 +1369,14 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
 
         if (res.success) {
             setSuccess(true)
+            toast.success(res.message || 'Record saved successfully')
             setTimeout(() => {
                 refresh()
                 onClose()
             }, 1000)
         } else {
             setError(res.message || 'Something went wrong')
+            toast.error(res.message || 'Validation failed')
             setSubmitting(false)
         }
     }
@@ -1492,86 +1514,85 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
                                                 />
                                             </div>
                                             <div className="grid grid-cols-2 gap-2">
-                                                <Input label="Receipt Number" name="receiptNo" placeholder="REC-001" defaultValue={initialData?.receiptNo} />
+                                                <Input label="Receipt Number" name="receiptNo" required placeholder="REC-001" defaultValue={initialData?.receiptNo} />
                                                 <div className="md:col-span-1">
                                                     <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block mb-1 font-medium ml-1">
                                                         Months Paid For {selectedMonths.length > 0 && `(${selectedMonths.length})`}
                                                     </label>
                                                     <div className="relative">
                                                         <div className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-4 focus:ring-emerald-500/10 outline-none font-bold text-sm cursor-pointer hover:bg-gray-100 transition-colors flex items-center justify-between"
-                                                            onClick={() => {
-                                                                const dropdown = document.getElementById('month-dropdown')
-                                                                if (dropdown) dropdown.classList.toggle('hidden')
-                                                            }}
+                                                            onClick={() => setShowMonthDropdown(!showMonthDropdown)}
                                                         >
                                                             <span className="truncate">
                                                                 {selectedMonths.length === 0 ? 'Select Months' : selectedMonths.slice(0, 2).join(', ') + (selectedMonths.length > 2 ? ` +${selectedMonths.length - 2}` : '')}
                                                             </span>
-                                                            <ChevronRight className="w-4 h-4 transform rotate-90" />
+                                                            <ChevronRight className={`w-4 h-4 transition-transform ${showMonthDropdown ? 'rotate-[-90deg]' : 'rotate-90'}`} />
                                                         </div>
-                                                        <div id="month-dropdown" className="hidden absolute z-50 mt-2 w-full bg-white border border-gray-200 rounded-xl shadow-xl max-h-72 overflow-hidden">
-                                                            <div className="p-3 border-b border-gray-100 sticky top-0 bg-white z-10">
-                                                                <div className="flex justify-between items-center mb-2">
-                                                                    <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Select Year & Months</span>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation()
-                                                                            setSelectedMonths([])
-                                                                        }}
-                                                                        className="text-[10px] font-bold text-red-500 hover:text-red-700"
-                                                                    >
-                                                                        Clear All
-                                                                    </button>
-                                                                </div>
-                                                                <select
-                                                                    value={selectedYear}
-                                                                    onChange={(e) => {
-                                                                        const newYear = parseInt(e.target.value)
-                                                                        setSelectedYear(newYear)
-                                                                        // Update existing selections to new year
-                                                                        setSelectedMonths(prev => prev.map(m => {
-                                                                            const monthPart = m.slice(0, 3)
-                                                                            return `${monthPart}${newYear}`
-                                                                        }))
-                                                                    }}
-                                                                    onClick={(e) => e.stopPropagation()}
-                                                                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500"
-                                                                >
-                                                                    {[...Array(5)].map((_, i) => {
-                                                                        const year = new Date().getFullYear() - i
-                                                                        return <option key={year} value={year}>{year}</option>
-                                                                    })}
-                                                                </select>
-                                                            </div>
-                                                            <div className="overflow-y-auto max-h-48">
-                                                                {MONTH_ABBR.map((month, idx) => {
-                                                                    const monthValue = `${month}${selectedYear}`
-                                                                    return (
-                                                                        <label
-                                                                            key={month}
-                                                                            className="flex items-center px-4 py-2 hover:bg-emerald-50 cursor-pointer transition-colors"
-                                                                            onClick={(e) => e.stopPropagation()}
+                                                        {showMonthDropdown && (
+                                                            <div className="absolute z-50 mt-2 w-full bg-white border border-gray-200 rounded-xl shadow-xl max-h-72 overflow-hidden animate-in fade-in zoom-in duration-200">
+                                                                <div className="p-3 border-b border-gray-100 sticky top-0 bg-white z-10">
+                                                                    <div className="flex justify-between items-center mb-2">
+                                                                        <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Select Year & Months</span>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation()
+                                                                                setSelectedMonths([])
+                                                                            }}
+                                                                            className="text-[10px] font-bold text-red-500 hover:text-red-700"
                                                                         >
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                checked={selectedMonths.includes(monthValue)}
-                                                                                onChange={(e) => {
-                                                                                    e.stopPropagation()
-                                                                                    if (e.target.checked) {
-                                                                                        setSelectedMonths(prev => [...prev, monthValue])
-                                                                                    } else {
-                                                                                        setSelectedMonths(prev => prev.filter(m => m !== monthValue))
-                                                                                    }
-                                                                                }}
-                                                                                className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 mr-3"
-                                                                            />
-                                                                            <span className="text-sm font-bold text-gray-700">{MONTHS[idx]} {selectedYear}</span>
-                                                                        </label>
-                                                                    )
-                                                                })}
+                                                                            Clear All
+                                                                        </button>
+                                                                    </div>
+                                                                    <select
+                                                                        value={selectedYear}
+                                                                        onChange={(e) => {
+                                                                            const newYear = parseInt(e.target.value)
+                                                                            setSelectedYear(newYear)
+                                                                            // Update existing selections to new year
+                                                                            setSelectedMonths(prev => prev.map(m => {
+                                                                                const monthPart = m.slice(0, 3)
+                                                                                return `${monthPart}${newYear}`
+                                                                            }))
+                                                                        }}
+                                                                        onClick={(e) => e.stopPropagation()}
+                                                                        className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500"
+                                                                    >
+                                                                        {[...Array(5)].map((_, i) => {
+                                                                            const year = new Date().getFullYear() - i
+                                                                            return <option key={year} value={year}>{year}</option>
+                                                                        })}
+                                                                    </select>
+                                                                </div>
+                                                                <div className="overflow-y-auto max-h-48">
+                                                                    {MONTH_ABBR.map((month, idx) => {
+                                                                        const monthValue = `${month}${selectedYear}`
+                                                                        return (
+                                                                            <label
+                                                                                key={month}
+                                                                                className="flex items-center px-4 py-2 hover:bg-emerald-50 cursor-pointer transition-colors"
+                                                                                onClick={(e) => e.stopPropagation()}
+                                                                            >
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={selectedMonths.includes(monthValue)}
+                                                                                    onChange={(e) => {
+                                                                                        e.stopPropagation()
+                                                                                        if (e.target.checked) {
+                                                                                            setSelectedMonths(prev => [...prev, monthValue])
+                                                                                        } else {
+                                                                                            setSelectedMonths(prev => prev.filter(m => m !== monthValue))
+                                                                                        }
+                                                                                    }}
+                                                                                    className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 mr-3"
+                                                                                />
+                                                                                <span className="text-sm font-bold text-gray-700">{MONTHS[idx]} {selectedYear}</span>
+                                                                            </label>
+                                                                        )
+                                                                    })}
+                                                                </div>
                                                             </div>
-                                                        </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
@@ -1632,12 +1653,42 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
                                             <Input label="Title" name="title" placeholder="BRO / MR" defaultValue={initialData?.title} />
                                             <Input label="Surname" name="surname" required placeholder="Last Name" defaultValue={initialData?.surname} />
                                             <Input label="Other Names" name="otherNames" placeholder="First & Middle Names" defaultValue={initialData?.otherNames} />
-                                            <div className="md:col-span-2">
-                                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block mb-2 font-medium">Majlis</label>
-                                                <select name="majlis" defaultValue={initialData?.majlis} className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-4 focus:ring-emerald-500/10 outline-none font-bold text-sm">
-                                                    <option value="">Select Majlis</option>
-                                                    {MAJLIS_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                                                </select>
+                                            <div className="md:col-span-2 relative">
+                                                <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block mb-1 font-medium ml-1">Majlis</label>
+                                                <div className="relative">
+                                                    <div className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-4 focus:ring-emerald-500/10 outline-none font-bold text-sm cursor-pointer hover:bg-gray-100 transition-colors flex items-center justify-between"
+                                                        onClick={() => setShowMajlisDropdown(!showMajlisDropdown)}
+                                                    >
+                                                        <span className="truncate">{selectedMajlis || 'Select Majlis'}</span>
+                                                        <ChevronRight className={`w-4 h-4 transition-transform ${showMajlisDropdown ? 'rotate-[-90deg]' : 'rotate-90'}`} />
+                                                    </div>
+                                                    <input type="hidden" name="majlis" value={selectedMajlis} />
+                                                    {showMajlisDropdown && (
+                                                        <div className="absolute z-50 mt-2 w-full bg-white border border-gray-200 rounded-xl shadow-xl max-h-60 overflow-y-auto animate-in fade-in zoom-in duration-200">
+                                                            <div
+                                                                className="px-5 py-3 hover:bg-emerald-50 cursor-pointer font-bold text-sm text-gray-400 italic"
+                                                                onClick={() => {
+                                                                    setSelectedMajlis('')
+                                                                    setShowMajlisDropdown(false)
+                                                                }}
+                                                            >
+                                                                Select Majlis
+                                                            </div>
+                                                            {MAJLIS_OPTIONS.map(opt => (
+                                                                <div
+                                                                    key={opt}
+                                                                    className={`px-5 py-3 hover:bg-emerald-50 cursor-pointer font-bold text-sm ${selectedMajlis === opt ? 'text-emerald-600 bg-emerald-50' : 'text-gray-700'}`}
+                                                                    onClick={() => {
+                                                                        setSelectedMajlis(opt)
+                                                                        setShowMajlisDropdown(false)
+                                                                    }}
+                                                                >
+                                                                    {opt}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
                                             </div>
                                             <Input label="Presence" name="presence" placeholder="LOCAL" defaultValue={initialData?.presence} />
                                             <Input label="Election" name="election" placeholder="NA / APV" defaultValue={initialData?.election} />
@@ -1729,11 +1780,11 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
                                                                     onChange={(e: any) => handleUpdateRow(i, 'name', e.target.value)}
                                                                 />
                                                                 <Input
-                                                                    label="Full Name"
+                                                                    label="Receipt Number"
                                                                     required
-                                                                    placeholder="Member Name"
-                                                                    value={rec.name}
-                                                                    onChange={(e: any) => handleUpdateRow(i, 'name', e.target.value)}
+                                                                    placeholder="REC-001"
+                                                                    value={rec.receiptNo}
+                                                                    onChange={(e: any) => handleUpdateRow(i, 'receiptNo', e.target.value)}
                                                                 />
                                                             </div>
                                                         </div>
@@ -1745,10 +1796,10 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
                                                                 onChange={(e: any) => handleUpdateRow(i, 'chandaNumber', e.target.value)}
                                                             />
                                                             <Input
-                                                                label="Receipt Number"
-                                                                placeholder="REC-001"
-                                                                value={rec.receiptNo}
-                                                                onChange={(e: any) => handleUpdateRow(i, 'receiptNo', e.target.value)}
+                                                                label="Date"
+                                                                type="date"
+                                                                value={rec.date}
+                                                                onChange={(e: any) => handleUpdateRow(i, 'date', e.target.value)}
                                                             />
                                                         </div>
                                                         <div className="grid grid-cols-2 gap-2">
@@ -1763,12 +1814,6 @@ function RecordModal({ type, initialData, onClose, refresh }: { type: string, in
                                                                     {MONTHS.map(m => <option key={m} value={m}>{m}</option>)}
                                                                 </select>
                                                             </div>
-                                                            <Input
-                                                                label="Date"
-                                                                type="date"
-                                                                value={rec.date}
-                                                                onChange={(e: any) => handleUpdateRow(i, 'date', e.target.value)}
-                                                            />
                                                         </div>
                                                         <div className="md:col-span-2 space-y-4">
                                                             <div className="flex items-center justify-between border-b border-gray-100 pb-2">

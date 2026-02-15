@@ -54,7 +54,7 @@ model ChandaAm {
   // Original Fields preserved
   chandaNumber          String?
   name                  String?
-  receiptNo             String?
+  receiptNo             String   @unique
   date                  DateTime?
   monthPaidFor          String?
   chandaAam             Float?   @default(0)
@@ -84,7 +84,6 @@ model ChandaAm {
   updatedAt             DateTime @updatedAt
 
   @@index([chandaNumber])
-  @@index([receiptNo])
   @@index([organizationId])
   @@index([adminId])
 }
