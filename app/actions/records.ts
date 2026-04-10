@@ -127,7 +127,7 @@ function monthPaidForIncludes(monthPaidFor: string | null | undefined, searchMon
  */
 export async function getChandaAmRecords(query?: string, page = 1, limit = 20, filters?: { month?: string, year?: string, orgId?: string }) {
     const session = await getSession()
-    if (!session) return { records: [], total: 0, totalPages: 0 }
+    if (!session) return { records: [], total: 0, totalPages: 0, totalAmount: 0 }
 
     const skip = (page - 1) * limit
     const db = await getDb()
@@ -139,44 +139,71 @@ export async function getChandaAmRecords(query?: string, page = 1, limit = 20, f
         match.organizationId = new ObjectId(filters.orgId)
     }
 
-    if (filters?.month || filters?.year) {
-        // Handle year and month filtering for ChandaAm records
-        // Data format: monthPaidFor is comma-separated "MMMYYYY" values (e.g., "JAN2024, FEB2024")
-
-        const year = filters.year
-        const month = filters.month
-
-        if (year && month) {
-            // Both year and month specified: Filter for specific MMMYYYY (e.g., "SEP2024")
-            const normalizedMonth = normalizeMonth(month)
-            const targetMonthYear = `${normalizedMonth}${year}`
-
-            // Match records where monthPaidFor contains the exact MMMYYYY pattern
-            const escaped = targetMonthYear.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            match.monthPaidFor = { $regex: `(^|,\\s*)${escaped}(\\s*,|\\s*$)`, $options: 'i' }
-        } else if (year && !month) {
-            // Only year specified: Filter for all months in that year
-            const allMonthsPattern = MONTH_ABBR.map(m => m).join('|')
-            match.monthPaidFor = { $regex: `(${allMonthsPattern})${year}`, $options: 'i' }
-        } else if (!year && month) {
-            // Only month specified: Filter for that month across all years
-            const normalizedMonth = normalizeMonth(month)
-            const escaped = normalizedMonth.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            match.monthPaidFor = { $regex: `(^|,\\s*)${escaped}\\d{4}(\\s*,|\\s*$)`, $options: 'i' }
-        }
-    }
-
     // Filter out empty records
     match.name = { $ne: "" }
 
-    if (query) {
-        match.$or = [
-            { name: { $regex: query, $options: 'i' } },
-            { chandaNumber: { $regex: query, $options: 'i' } },
-            { receiptNo: { $regex: query, $options: 'i' } },
-        ]
+    if (filters?.month || filters?.year) {
+        const year = filters.year
+        const month = filters.month
+
+        const filterOr: any[] = []
+
+        if (year && month) {
+            const normalizedMonth = normalizeMonth(month)
+            const targetMonthYear = `${normalizedMonth}${year}`
+            const escaped = targetMonthYear.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            
+            // Match in monthPaidFor
+            filterOr.push({ monthPaidFor: { $regex: `(^|,\\s*)${escaped}(\\s*,|\\s*$)`, $options: 'i' } })
+            
+            // Match in date (issuance date)
+            const monthIdx = MONTH_ABBR.indexOf(normalizedMonth)
+            const startDate = new Date(parseInt(year), monthIdx, 1)
+            const endDate = new Date(parseInt(year), monthIdx + 1, 0, 23, 59, 59)
+            filterOr.push({ date: { $gte: startDate, $lte: endDate } })
+        } else if (year && !month) {
+            const allMonthsPattern = MONTH_ABBR.map(m => m).join('|')
+            filterOr.push({ monthPaidFor: { $regex: `(${allMonthsPattern})${year}`, $options: 'i' } })
+            
+            const startDate = new Date(parseInt(year), 0, 1)
+            const endDate = new Date(parseInt(year), 11, 31, 23, 59, 59)
+            filterOr.push({ date: { $gte: startDate, $lte: endDate } })
+        } else if (!year && month) {
+            const normalizedMonth = normalizeMonth(month)
+            const escaped = normalizedMonth.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            filterOr.push({ monthPaidFor: { $regex: `(^|,\\s*)${escaped}\\d{4}(\\s*,|\\s*$)`, $options: 'i' } })
+            
+            const monthIdx = MONTH_ABBR.indexOf(normalizedMonth) + 1
+            filterOr.push({ $expr: { $eq: [{ $month: "$date" }, monthIdx] } })
+        }
+
+        if (filterOr.length > 0) {
+            match.$or = filterOr
+        }
     }
 
+    if (query) {
+        const searchQuery = {
+            $or: [
+                { name: { $regex: query, $options: 'i' } },
+                { chandaNumber: { $regex: query, $options: 'i' } },
+                { receiptNo: { $regex: query, $options: 'i' } },
+            ]
+        }
+        
+        if (match.$or) {
+            // Combine previous $or with new searchQuery
+            match.$and = [
+                { $or: match.$or },
+                searchQuery
+            ]
+            delete match.$or
+        } else {
+            match.$or = searchQuery.$or
+        }
+    }
+
+    // Pipeline to get records
     const pipeline = [
         { $match: match },
         {
@@ -193,17 +220,82 @@ export async function getChandaAmRecords(query?: string, page = 1, limit = 20, f
         { $limit: limit }
     ]
 
-    const [records, total] = await Promise.all([
+    // Separate pipeline for summary (Total Amount, Count, and category breakdown)
+    const summaryPipeline = [
+        { $match: match },
+        {
+            $group: {
+                _id: null,
+                totalAmount: { $sum: "$totalNgn" },
+                totalCount: { $sum: 1 },
+                chandaAam: { $sum: "$chandaAam" },
+                chandaWasiyyat: { $sum: "$chandaWasiyyat" },
+                jalsaSalana: { $sum: "$jalsaSalana" },
+                tarikiJadid: { $sum: "$tarikiJadid" },
+                waqfiJadid: { $sum: "$waqfiJadid" },
+                welfareFund: { $sum: "$welfareFund" },
+                scholarship: { $sum: "$scholarship" },
+                zakatulFitr: { $sum: "$zakatulFitr" },
+                tabligh: { $sum: "$tabligh" },
+                zakat: { $sum: "$zakat" },
+                sadakat: { $sum: "$sadakat" },
+                fitrana: { $sum: "$fitrana" },
+                mosqueDonation: { $sum: "$mosqueDonation" },
+                mta: { $sum: "$mta" },
+                centinaryKhilafat: { $sum: "$centinaryKhilafat" },
+                wasiyyatHissanJaidad: { $sum: "$wasiyyatHissanJaidad" },
+                bilalFund: { $sum: "$bilalFund" },
+                yatamaFund: { $sum: "$yatamaFund" },
+                localFund: { $sum: "$localFund" },
+                miscellaneous: { $sum: "$miscellaneous" },
+                maryamFund: { $sum: "$maryamFund" },
+            }
+        }
+    ]
+
+    const [records, summary] = await Promise.all([
         db.collection('ChandaAm').aggregate(pipeline).toArray(),
-        db.collection('ChandaAm').countDocuments(match)
+        db.collection('ChandaAm').aggregate(summaryPipeline).next()
     ])
+
+    const total = summary?.totalCount || 0
+    const totalAmount = summary?.totalAmount || 0
+    
+    // Extract category totals into a clean object
+    const categoryTotals = {
+        chandaAam: summary?.chandaAam || 0,
+        chandaWasiyyat: summary?.chandaWasiyyat || 0,
+        jalsaSalana: summary?.jalsaSalana || 0,
+        tarikiJadid: summary?.tarikiJadid || 0,
+        waqfiJadid: summary?.waqfiJadid || 0,
+        welfareFund: summary?.welfareFund || 0,
+        scholarship: summary?.scholarship || 0,
+        zakatulFitr: summary?.zakatulFitr || 0,
+        tabligh: summary?.tabligh || 0,
+        zakat: summary?.zakat || 0,
+        sadakat: summary?.sadakat || 0,
+        fitrana: summary?.fitrana || 0,
+        mosqueDonation: summary?.mosqueDonation || 0,
+        mta: summary?.mta || 0,
+        centinaryKhilafat: summary?.centinaryKhilafat || 0,
+        wasiyyatHissanJaidad: summary?.wasiyyatHissanJaidad || 0,
+        bilalFund: summary?.bilalFund || 0,
+        yatamaFund: summary?.yatamaFund || 0,
+        localFund: summary?.localFund || 0,
+        miscellaneous: summary?.miscellaneous || 0,
+        maryamFund: summary?.maryamFund || 0,
+    }
 
     return {
         records: JSON.parse(JSON.stringify(records)),
         total,
+        totalAmount,
+        categoryTotals,
         totalPages: Math.ceil(total / limit),
     }
 }
+
+
 
 /**
  * Fetch Tajnid Records
@@ -684,35 +776,41 @@ export async function getAllRecordsForExport(type: 'chanda' | 'tajnid', query?: 
     }
 
     if (type === 'chanda' && (filters?.month || filters?.year)) {
-        // Handle year and month filtering for ChandaAm records
-        // Data format: monthPaidFor is comma-separated "MMMYYYY" values (e.g., "JAN2024, FEB2024")
-
         const year = filters.year
         const month = filters.month
+        const filterOr: any[] = []
 
         if (year && month) {
-            // Both year and month specified: Filter for specific MMMYYYY (e.g., "SEP2024")
             const normalizedMonth = normalizeMonth(month)
             const targetMonthYear = `${normalizedMonth}${year}`
-
-            // Match records where monthPaidFor contains the exact MMMYYYY pattern
-            // Pattern matches: start of string OR after comma/space, then MMMYYYY, then comma/space OR end
             const escaped = targetMonthYear.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            match.monthPaidFor = { $regex: `(^|,\\s*)${escaped}(\\s*,|\\s*$)`, $options: 'i' }
+            filterOr.push({ monthPaidFor: { $regex: `(^|,\\s*)${escaped}(\\s*,|\\s*$)`, $options: 'i' } })
+            
+            const monthIdx = MONTH_ABBR.indexOf(normalizedMonth)
+            const startDate = new Date(parseInt(year), monthIdx, 1)
+            const endDate = new Date(parseInt(year), monthIdx + 1, 0, 23, 59, 59)
+            filterOr.push({ date: { $gte: startDate, $lte: endDate } })
         } else if (year && !month) {
-            // Only year specified: Filter for all months in that year (e.g., all of 2024)
-            // Match any month abbreviation followed by the year
-            // Pattern: (JAN|FEB|MAR|...)2024
             const allMonthsPattern = MONTH_ABBR.map(m => m).join('|')
-            match.monthPaidFor = { $regex: `(${allMonthsPattern})${year}`, $options: 'i' }
+            filterOr.push({ monthPaidFor: { $regex: `(${allMonthsPattern})${year}`, $options: 'i' } })
+            
+            const startDate = new Date(parseInt(year), 0, 1)
+            const endDate = new Date(parseInt(year), 11, 31, 23, 59, 59)
+            filterOr.push({ date: { $gte: startDate, $lte: endDate } })
         } else if (!year && month) {
-            // Only month specified: Filter for that month across all years (e.g., all SEP)
             const normalizedMonth = normalizeMonth(month)
             const escaped = normalizedMonth.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-            // Match month abbreviation followed by any 4 digits (year)
-            match.monthPaidFor = { $regex: `(^|,\\s*)${escaped}\\d{4}(\\s*,|\\s*$)`, $options: 'i' }
+            filterOr.push({ monthPaidFor: { $regex: `(^|,\\s*)${escaped}\\d{4}(\\s*,|\\s*$)`, $options: 'i' } })
+            
+            const monthIdx = MONTH_ABBR.indexOf(normalizedMonth) + 1
+            filterOr.push({ $expr: { $eq: [{ $month: "$date" }, monthIdx] } })
+        }
+
+        if (filterOr.length > 0) {
+            match.$or = filterOr
         }
     }
+
 
     if (type === 'tajnid') {
         if (filters?.majlis) {
