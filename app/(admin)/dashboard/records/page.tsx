@@ -22,6 +22,8 @@ export default async function RecordsPage({
     let data
     let tajnidTotal = 0
     let chandaTotal = 0
+    let totalPaidAmount = 0
+    let categoryTotals = {}
 
     // Fetch active view data and counts
     if (type === 'tajnid') {
@@ -31,15 +33,20 @@ export default async function RecordsPage({
         // Let's fetch Chanda total too for completeness in tabs
         const chandaRes = await getChandaAmRecords(query, 1, 1, { month, year, orgId })
         chandaTotal = chandaRes.total
+        totalPaidAmount = chandaRes.totalAmount || 0
+        categoryTotals = chandaRes.categoryTotals || {}
     } else {
         data = await getChandaAmRecords(query, page, 20, { month, year, orgId })
         chandaTotal = data.total
+        totalPaidAmount = data.totalAmount || 0
+        categoryTotals = data.categoryTotals || {}
         // Fetch Tajnid total to display on Chanda view
         const tajnidRes = await getTajnidRecords(query, 1, 1, { majlis, orgId })
         tajnidTotal = tajnidRes.total
     }
 
     const { records, total } = data
+
 
     let organizations: any[] = []
     if (session?.user?.role === 'SUPER_ADMIN') {
@@ -67,6 +74,8 @@ export default async function RecordsPage({
                     total={total}
                     tajnidTotal={tajnidTotal}
                     chandaTotal={chandaTotal}
+                    totalPaidAmount={totalPaidAmount}
+                    categoryTotals={categoryTotals}
                     searchParams={filters}
                     organizations={JSON.parse(JSON.stringify(organizations))}
                 />
@@ -74,3 +83,4 @@ export default async function RecordsPage({
         </div>
     )
 }
+

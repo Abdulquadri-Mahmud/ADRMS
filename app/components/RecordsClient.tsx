@@ -106,6 +106,8 @@ export default function RecordsClient({
     total,
     tajnidTotal,
     chandaTotal,
+    totalPaidAmount,
+    categoryTotals,
     organizations,
     searchParams
 }: {
@@ -113,9 +115,13 @@ export default function RecordsClient({
     total: number,
     tajnidTotal?: number,
     chandaTotal?: number,
+    totalPaidAmount?: number,
+    categoryTotals?: Record<string, number>,
     organizations?: any[],
     searchParams: { q?: string, page?: string, type?: string, month?: string, year?: string, majlis?: string, orgId?: string }
 }) {
+
+
     const router = useRouter()
     // Safe defaults
     const safeTajnidTotal = tajnidTotal || 0
@@ -595,7 +601,72 @@ export default function RecordsClient({
                 </div>
             </div>
 
+            {/* Summary Section */}
+            {currentType === 'chanda' && (totalPaidAmount !== undefined) && (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <motion.div
+                            initial={{ opacity: 0, y: 20 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="bg-white p-6 rounded-[2rem] border border-gray-100 shadow-sm md:col-span-1"
+                        >
+                            <div className="flex items-center justify-between mb-4">
+                                <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
+                                    <Receipt className="w-6 h-6" />
+                                </div>
+                                <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Total Collections</span>
+                            </div>
+                            <h3 className="text-3xl font-black text-gray-900">
+                                ₦{Number(totalPaidAmount || 0).toLocaleString('en-GB', { minimumFractionDigits: 2 })}
+                            </h3>
+                            <p className="text-sm text-gray-500 mt-2 font-medium">
+                                {searchParams.month && searchParams.year 
+                                    ? `Total for ${MONTHS[MONTH_ABBR.indexOf(searchParams.month.toUpperCase())] || searchParams.month} ${searchParams.year}`
+                                    : searchParams.year 
+                                        ? `Total for year ${searchParams.year}`
+                                        : searchParams.month
+                                            ? `Total for all ${MONTHS[MONTH_ABBR.indexOf(searchParams.month.toUpperCase())] || searchParams.month}s`
+                                            : 'Total across all records'}
+                            </p>
+                        </motion.div>
+
+                        {/* Breakdown Grid */}
+                        <motion.div 
+                            initial={{ opacity: 0, y: 20 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ delay: 0.1 }}
+                            className="bg-white p-6 rounded-[2rem] border border-gray-100 shadow-sm md:col-span-2 overflow-hidden flex flex-col"
+                        >
+                            <div className="flex items-center justify-between mb-4">
+                                <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl">
+                                    <Filter className="w-6 h-6" />
+                                </div>
+                                <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Fund Breakdown</span>
+                            </div>
+                            
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 overflow-y-auto max-h-[120px] pr-2 custom-scrollbar">
+                                {CHANDA_FUNDS.filter(fund => (categoryTotals?.[fund.id] || 0) > 0).map(fund => (
+                                    <div key={fund.id} className="p-3 bg-gray-50/50 rounded-xl border border-gray-100 hover:border-emerald-200 transition-colors group">
+                                        <div className="text-[9px] font-black text-gray-400 uppercase tracking-tighter mb-1 line-clamp-1 group-hover:text-emerald-600 transition-colors">{fund.name}</div>
+                                        <div className="text-sm font-black text-gray-900">
+                                            ₦{Number(categoryTotals?.[fund.id] || 0).toLocaleString('en-GB')}
+                                        </div>
+                                    </div>
+                                ))}
+                                {(!categoryTotals || Object.values(categoryTotals).every(v => v === 0)) && (
+                                    <div className="col-span-full py-4 text-center text-xs text-gray-400 font-bold uppercase tracking-widest">
+                                        No breakdown available for current filters
+                                    </div>
+                                )}
+                            </div>
+                        </motion.div>
+                    </div>
+                </div>
+            )}
+
+
             {/* Table Area */}
+
             <div className="bg-white md:rounded-[2rem] rounded-2xl border border-gray-100 overflow-hidden transition-all duration-500">
                 <div className="overflow-x-auto relative">
                     {isPending && (
