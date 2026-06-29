@@ -3,6 +3,7 @@
 import { getDb } from '@/lib/mongodb'
 import { encrypt } from '@/lib/session'
 import bcrypt from 'bcryptjs'
+import { ObjectId } from 'mongodb'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
@@ -54,6 +55,18 @@ export async function loginAction(prevState: any, formData: FormData) {
         }
     }
 
+    // Standard admins can only access organization-scoped data. Prevent a
+    // malformed account from creating a valid session that crashes /dashboard
+    // when its organizationId is converted to an ObjectId.
+    if (user.role !== 'SUPER_ADMIN' && !ObjectId.isValid(user.organizationId)) {
+        console.error('[auth] Standard admin has no valid organization', {
+            userId: user._id?.toString(),
+        })
+        return {
+            message: 'Your account is not linked to an organization. Please contact a super administrator.',
+        }
+    }
+
     const expires = new Date(Date.now() + 24 * 60 * 60 * 1000)
     const session = await encrypt({
         user: {
@@ -67,7 +80,13 @@ export async function loginAction(prevState: any, formData: FormData) {
     })
 
     const cookieStore = await cookies()
-    cookieStore.set('session', session, { expires, httpOnly: true })
+    cookieStore.set('session', session, {
+        expires,
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+    })
 
     redirect('/dashboard')
 }
