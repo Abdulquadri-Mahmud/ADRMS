@@ -4,11 +4,19 @@ import { FileText, DollarSign, Calendar, TrendingUp, FileSpreadsheet, Plus, User
 import Link from 'next/link'
 import { getSession } from '@/lib/session'
 import DashboardCharts from '@/app/components/DashboardCharts'
+import { redirect } from 'next/navigation'
 
 async function getStats(session: any) {
     const isSuperAdmin = session.user.role === 'SUPER_ADMIN'
     const orgIdString = session.user.organizationId
     const db = await getDb()
+
+    if (!isSuperAdmin && !ObjectId.isValid(orgIdString)) {
+        console.error('[dashboard] Standard admin session has no valid organization', {
+            userId: session.user.id,
+        })
+        redirect('/login')
+    }
 
     const match: any = !isSuperAdmin ? { organizationId: new ObjectId(orgIdString) } : {}
 

@@ -1,6 +1,8 @@
 import { getSession } from '@/lib/session'
 import DashboardHeader from '@/app/components/DashboardHeader'
 import BackNavigator from '@/app/components/BackNavigator'
+import { ObjectId } from 'mongodb'
+import { redirect } from 'next/navigation'
 
 export default async function AdminLayout({
     children,
@@ -8,6 +10,20 @@ export default async function AdminLayout({
     children: React.ReactNode
 }) {
     const session = await getSession()
+
+    if (!session?.user) {
+        redirect('/login')
+    }
+
+    if (
+        session.user.role !== 'SUPER_ADMIN' &&
+        !ObjectId.isValid(session.user.organizationId)
+    ) {
+        console.error('[admin-layout] Standard admin session has no valid organization', {
+            userId: session.user.id,
+        })
+        redirect('/login')
+    }
 
     return (
         <div className="min-h-screen bg-[#F9FAFB] flex flex-col font-sans antialiased">
@@ -36,4 +52,3 @@ export default async function AdminLayout({
         </div>
     )
 }
-
